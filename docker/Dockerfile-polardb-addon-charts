@@ -7,7 +7,7 @@
 # The verify stage fails the build if any Addon rendered from deploy/helm points
 # at a chart archive that is not in the bundle.
 ARG KB_CHARTS_IMAGE=docker.io/apecloud/kubeblocks-charts:0.8.2
-ARG BASE_CHARTS_IMAGE=ghcr.io/labring/kubeblocks-addon-charts:v0.8.2-wal-level-20260902
+ARG BASE_CHARTS_IMAGE=ghcr.io/labring/kubeblocks-addon-charts:fix-v0.8.2-2624a16-mysql-special-name-backup
 
 FROM ${KB_CHARTS_IMAGE} AS kubeblocks-charts
 
