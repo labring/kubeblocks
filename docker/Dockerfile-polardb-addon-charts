@@ -1,5 +1,17 @@
-# Preserve the validated KB 0.8 chart set and add the two local PolarDB charts.
+# Build the complete KB 0.8 addon chart bundle. Later layers replace charts with
+# the same file name:
+#   1. KB_CHARTS_IMAGE: the official KB 0.8.2 set, including infrastructure
+#      charts such as snapshot-controller, csi-s3 and dt-platform.
+#   2. BASE_CHARTS_IMAGE: labring/kubeblocks-addons database charts with fixes.
+#   3. The two local PolarDB charts.
+# The verify stage fails the build if any Addon rendered from deploy/helm points
+# at a chart archive that is not in the bundle.
+ARG KB_CHARTS_IMAGE=docker.io/apecloud/kubeblocks-charts:0.8.2
 ARG BASE_CHARTS_IMAGE=ghcr.io/labring/kubeblocks-addon-charts:v0.8.2-wal-level-20260902
+
+FROM ${KB_CHARTS_IMAGE} AS kubeblocks-charts
+
+FROM ${BASE_CHARTS_IMAGE} AS upstream
 
 FROM alpine/helm:3.12.1 AS builder
 
@@ -20,10 +32,18 @@ RUN helm lint /src/deploy/addons/polardb-postgresql \
  && test -f /charts/polardb-postgresql-0.8.4.tgz \
  && test -f /charts/polardb-mongo-compat-0.8.0.tgz
 
-FROM ${BASE_CHARTS_IMAGE} AS upstream
+FROM alpine/helm:3.12.1 AS verify
+
+COPY --from=kubeblocks-charts /charts /charts
+COPY --from=upstream /charts /charts
+COPY --from=builder /charts /charts
+COPY --from=builder /src/deploy/helm /src/deploy/helm
+COPY docker/custom-scripts/verify-addon-charts.sh /tmp/verify-addon-charts.sh
+
+RUN apk add --no-cache bash \
+ && bash /tmp/verify-addon-charts.sh /src/deploy/helm /charts
 
 FROM docker.io/alpine:edge AS dist
 
-COPY --from=upstream /charts /charts
-COPY --from=builder /charts /charts
+COPY --from=verify /charts /charts
 USER 65532:65532
