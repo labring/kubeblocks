@@ -256,6 +256,9 @@ var _ = Describe("utils test", func() {
 
 		It("uses the first TCP container port when the legacy RSM has no service spec", func() {
 			rsm.Spec.Service = nil
+			rsm.Spec.MembershipReconfiguration = &workloads.MembershipReconfiguration{
+				MemberJoinAction: &workloads.Action{Command: []string{"join"}},
+			}
 			rsm.Spec.Template.Spec.Containers = []corev1.Container{{
 				Name: "engine",
 				Ports: []corev1.ContainerPort{
@@ -273,8 +276,30 @@ var _ = Describe("utils test", func() {
 			}))
 		})
 
+		It("does not change the pod template of workloads without membership actions", func() {
+			rsm.Spec.Service = nil
+			rsm.Spec.MembershipReconfiguration = nil
+			rsm.Spec.RoleProbe = &workloads.RoleProbe{}
+			rsm.Spec.Template.Spec.Containers = []corev1.Container{{
+				Name:  "engine",
+				Ports: []corev1.ContainerPort{{ContainerPort: 3306, Name: "mysql", Protocol: corev1.ProtocolTCP}},
+			}}
+
+			Expect(findSvcPort(*rsm)).Should(BeZero())
+
+			template := rsm.Spec.Template.DeepCopy()
+			injectRoleProbeContainer(*rsm, template)
+			Expect(template.Spec.Containers).Should(HaveLen(2))
+			for _, container := range template.Spec.Containers {
+				for _, env := range container.Env {
+					Expect(env.Name).ShouldNot(Equal(servicePortVarName))
+				}
+			}
+		})
+
 		It("keeps the service port unset when neither service nor container ports exist", func() {
 			rsm.Spec.Service = nil
+			rsm.Spec.MembershipReconfiguration = &workloads.MembershipReconfiguration{}
 			rsm.Spec.Template.Spec.Containers = []corev1.Container{{Name: "engine"}}
 
 			Expect(findSvcPort(*rsm)).Should(BeZero())

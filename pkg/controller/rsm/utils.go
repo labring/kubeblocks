@@ -274,6 +274,12 @@ func getHeadlessSvcName(rsm workloads.ReplicatedStateMachine) string {
 
 func findSvcPort(rsm workloads.ReplicatedStateMachine) int {
 	if rsm.Spec.Service == nil || len(rsm.Spec.Service.Spec.Ports) == 0 {
+		// The port is also injected into the role probe container. Only fall back
+		// for RSMs that run membership actions, otherwise upgrading the controller
+		// would change the pod template of, and restart, every other workload.
+		if rsm.Spec.MembershipReconfiguration == nil {
+			return 0
+		}
 		// ComponentDefinition-based RSMs do not populate spec.service. Their
 		// headless service is built from the pod template's declared container
 		// ports, so use its first TCP port as the action connection port too.
