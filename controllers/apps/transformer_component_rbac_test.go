@@ -24,6 +24,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/types"
 
 	appsv1alpha1 "github.com/apecloud/kubeblocks/apis/apps/v1alpha1"
@@ -175,6 +176,78 @@ var _ = Describe("object rbac transformer test.", func() {
 				graphCli.DependOn(dagExpected, itsList[i], serviceAccount)
 			}
 			Expect(dag.Equals(dagExpected, model.DefaultLess)).Should(BeTrue())
+		})
+
+		It("create rolebinding if the serviceaccount of KubeBlocks exists already", func() {
+			disableVolumeProtection()
+
+			// an earlier reconciliation stopped after creating the ServiceAccount
+			compObj.Spec.ServiceAccountName = constant.GenerateDefaultServiceAccountName(cluster.Name)
+			Expect(k8sClient.Create(ctx, factory.BuildServiceAccount(cluster, compObj.Spec.ServiceAccountName))).Should(Succeed())
+			Expect(transformer.Transform(transCtx, dag)).Should(BeNil())
+
+			serviceAccount := factory.BuildServiceAccount(cluster, compObj.Spec.ServiceAccountName)
+			roleBinding := factory.BuildRoleBinding(cluster, serviceAccount.Name)
+
+			dagExpected := mockDAG(graphCli, cluster)
+			graphCli.Create(dagExpected, serviceAccount)
+			graphCli.Create(dagExpected, roleBinding)
+			graphCli.DependOn(dagExpected, roleBinding, serviceAccount)
+			itsList := graphCli.FindAll(dagExpected, &workloads.InstanceSet{})
+			for i := range itsList {
+				graphCli.DependOn(dagExpected, itsList[i], serviceAccount)
+			}
+			Expect(dag.Equals(dagExpected, model.DefaultLess)).Should(BeTrue())
+		})
+
+		It("create clusterrolebinding if the serviceaccount KubeBlocks chose exists already", func() {
+			enableVolumeProtection()
+
+			// an earlier reconciliation stopped after creating the ServiceAccount
+			compObj.Spec.ServiceAccountName = ""
+			managedName := constant.GenerateDefaultServiceAccountName(cluster.Name)
+			Expect(k8sClient.Create(ctx, factory.BuildServiceAccount(cluster, managedName))).Should(Succeed())
+			Expect(transformer.Transform(transCtx, dag)).Should(BeNil())
+
+			serviceAccount := factory.BuildServiceAccount(cluster, managedName)
+			roleBinding := factory.BuildRoleBinding(cluster, serviceAccount.Name)
+			clusterRoleBinding := factory.BuildClusterRoleBinding(cluster, serviceAccount.Name)
+
+			dagExpected := mockDAG(graphCli, cluster)
+			graphCli.Create(dagExpected, serviceAccount)
+			graphCli.Create(dagExpected, roleBinding)
+			graphCli.Create(dagExpected, clusterRoleBinding)
+			graphCli.DependOn(dagExpected, roleBinding, clusterRoleBinding)
+			graphCli.DependOn(dagExpected, clusterRoleBinding, serviceAccount)
+			itsList := graphCli.FindAll(dagExpected, &workloads.InstanceSet{})
+			for i := range itsList {
+				graphCli.DependOn(dagExpected, itsList[i], serviceAccount)
+			}
+			Expect(dag.Equals(dagExpected, model.DefaultLess)).Should(BeTrue())
+		})
+
+		It("leave a serviceaccount named by the user alone once it exists", func() {
+			disableVolumeProtection()
+
+			Expect(k8sClient.Create(ctx, factory.BuildServiceAccount(cluster, serviceAccountName))).Should(Succeed())
+			Expect(transformer.Transform(transCtx, dag)).Should(BeNil())
+
+			Expect(graphCli.FindAll(dag, &corev1.ServiceAccount{})).Should(BeEmpty())
+			Expect(graphCli.FindAll(dag, &rbacv1.RoleBinding{})).Should(BeEmpty())
+		})
+
+		It("complete nothing if the rbac manager is disabled", func() {
+			disableVolumeProtection()
+			// the suite relies on the manager being on: an override set here is not lifted by the restore below
+			DeferCleanup(viper.Set, constant.EnableRBACManager, viper.GetBool(constant.EnableRBACManager))
+			viper.Set(constant.EnableRBACManager, false)
+
+			compObj.Spec.ServiceAccountName = constant.GenerateDefaultServiceAccountName(cluster.Name)
+			Expect(k8sClient.Create(ctx, factory.BuildServiceAccount(cluster, compObj.Spec.ServiceAccountName))).Should(Succeed())
+			Expect(transformer.Transform(transCtx, dag)).Should(BeNil())
+
+			Expect(graphCli.FindAll(dag, &corev1.ServiceAccount{})).Should(BeEmpty())
+			Expect(graphCli.FindAll(dag, &rbacv1.RoleBinding{})).Should(BeEmpty())
 		})
 	})
 })
