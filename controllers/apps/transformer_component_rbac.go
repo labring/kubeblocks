@@ -68,8 +68,16 @@ func (t *componentRBACTransformer) Transform(ctx graph.TransformContext, dag *gr
 		return nil
 	}
 
+	// The ServiceAccount KubeBlocks manages is completed object by object: a reconciliation that
+	// stopped right after creating the ServiceAccount, for example because updating the workload
+	// failed, must not leave its RoleBinding out for good. A ServiceAccount the user named is left
+	// alone once it exists, and nothing is completed when the RBAC manager is disabled.
 	if isServiceAccountExist(transCtx, serviceAccount.Name) {
-		return nil
+		userNamed := transCtx.Component.Spec.ServiceAccountName != "" &&
+			serviceAccount.Name != constant.GenerateDefaultServiceAccountName(transCtx.Cluster.Name)
+		if userNamed || !viper.GetBool(constant.EnableRBACManager) {
+			return nil
+		}
 	}
 
 	if !viper.GetBool(constant.EnableRBACManager) {
