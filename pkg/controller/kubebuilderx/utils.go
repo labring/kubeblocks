@@ -26,10 +26,8 @@ import (
 	"strconv"
 	"strings"
 
-	appsv1alpha1 "github.com/apecloud/kubeblocks/apis/apps/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -73,10 +71,13 @@ func ReadObjectTree[T client.Object](ctx context.Context, reader client.Reader, 
 		for i := 0; i < l; i++ {
 			// get the underlying object
 			object := items.Index(i).Addr().Interface().(client.Object)
-			// PVCs left with KubeBlocks app-level ownerReferences should still
-			// be loaded so reconciliation can strip the stale ownerReference
-			// instead of trying to recreate the PVC.
-			shouldInclude := model.IsOwnerOf(root, object) || isPVCWithStaleAppsOwnerReference(object)
+			// PVCs are selected by the root's own labels, so their ownerReferences
+			// must not veto inclusion: platforms may add their own ownerReference
+			// (e.g. for cascade cleanup) on top of KubeBlocks'. Skipping such PVCs
+			// makes reconciliation recreate them on every run, pre-charging the
+			// ResourceQuota on each AlreadyExists. Stale KubeBlocks app-level
+			// ownerReferences are stripped by copyAndMerge during reconciliation.
+			shouldInclude := model.IsOwnerOf(root, object) || isPersistentVolumeClaim(object)
 			if len(object.GetOwnerReferences()) > 0 && !shouldInclude {
 				continue
 			}
@@ -89,26 +90,9 @@ func ReadObjectTree[T client.Object](ctx context.Context, reader client.Reader, 
 	return tree, nil
 }
 
-func isPVCWithStaleAppsOwnerReference(object client.Object) bool {
-	pvc, ok := object.(*corev1.PersistentVolumeClaim)
-	if !ok {
-		return false
-	}
-	for _, ref := range pvc.GetOwnerReferences() {
-		if isStaleAppsOwnerReference(ref) {
-			return true
-		}
-	}
-	return false
-}
-
-func isStaleAppsOwnerReference(ref metav1.OwnerReference) bool {
-	switch ref.Kind {
-	case appsv1alpha1.ComponentKind, appsv1alpha1.ClusterKind:
-		return strings.HasPrefix(ref.APIVersion, "apps.kubeblocks.io/")
-	default:
-		return false
-	}
+func isPersistentVolumeClaim(object client.Object) bool {
+	_, ok := object.(*corev1.PersistentVolumeClaim)
+	return ok
 }
 
 func placement(obj client.Object) string {
