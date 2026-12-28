@@ -368,6 +368,12 @@ var _ = Describe("instance util test", func() {
 					Kind:       "Component",
 					Name:       "component",
 				},
+				// a foreign owner added by the platform must be preserved
+				{
+					APIVersion: "app.sealos.io/v1",
+					Kind:       "Instance",
+					Name:       "instance",
+				},
 				{
 					APIVersion: workloads.GroupVersion.String(),
 					Kind:       workloads.Kind,
@@ -384,6 +390,11 @@ var _ = Describe("instance util test", func() {
 			Expect(ok).Should(BeTrue())
 			Expect(mergedPVC.Spec).Should(Equal(newPvc.Spec))
 			Expect(mergedPVC.OwnerReferences).Should(Equal([]metav1.OwnerReference{
+				{
+					APIVersion: "app.sealos.io/v1",
+					Kind:       "Instance",
+					Name:       "instance",
+				},
 				{
 					APIVersion: workloads.GroupVersion.String(),
 					Kind:       workloads.Kind,

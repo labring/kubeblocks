@@ -85,11 +85,12 @@ var _ = Describe("utils test", func() {
 			}
 		})
 
-		It("includes PVCs with stale KubeBlocks app ownerReferences", func() {
+		It("includes PVCs by labels regardless of their ownerReferences", func() {
 			controller, k8sMock := testutil.SetupK8sMock()
 			defer controller.Finish()
 
 			root := builder.NewStatefulSetBuilder(namespace, name).GetObject()
+			// stale KubeBlocks app-level owners left by an old release
 			clusterOwnedPVC := builder.NewPVCBuilder(namespace, "data-"+name+"-0").GetObject()
 			clusterOwnedPVC.OwnerReferences = []metav1.OwnerReference{{
 				APIVersion: "apps.kubeblocks.io/v1alpha1",
@@ -102,12 +103,20 @@ var _ = Describe("utils test", func() {
 				Kind:       "Component",
 				Name:       "component",
 			}}
-			otherOwnedPVC := builder.NewPVCBuilder(namespace, "data-"+name+"-2").GetObject()
-			otherOwnedPVC.OwnerReferences = []metav1.OwnerReference{{
+			// foreign owners added by a platform on top of KubeBlocks' PVCs
+			platformOwnedPVC := builder.NewPVCBuilder(namespace, "data-"+name+"-2").GetObject()
+			platformOwnedPVC.OwnerReferences = []metav1.OwnerReference{{
+				APIVersion: "app.sealos.io/v1",
+				Kind:       "Instance",
+				Name:       "instance",
+			}}
+			jobOwnedPVC := builder.NewPVCBuilder(namespace, "data-"+name+"-3").GetObject()
+			jobOwnedPVC.OwnerReferences = []metav1.OwnerReference{{
 				APIVersion: "batch/v1",
 				Kind:       "Job",
 				Name:       "job",
 			}}
+			pvcs := []*corev1.PersistentVolumeClaim{clusterOwnedPVC, componentOwnedPVC, platformOwnedPVC, jobOwnedPVC}
 
 			k8sMock.EXPECT().
 				Get(gomock.Any(), gomock.Any(), &appsv1.StatefulSet{}, gomock.Any()).
@@ -119,7 +128,9 @@ var _ = Describe("utils test", func() {
 				List(gomock.Any(), &corev1.PersistentVolumeClaimList{}, gomock.Any()).
 				DoAndReturn(func(_ context.Context, list *corev1.PersistentVolumeClaimList, _ ...client.ListOption) error {
 					Expect(list).ShouldNot(BeNil())
-					list.Items = []corev1.PersistentVolumeClaim{*clusterOwnedPVC, *componentOwnedPVC, *otherOwnedPVC}
+					for _, pvc := range pvcs {
+						list.Items = append(list.Items, *pvc)
+					}
 					return nil
 				}).Times(1)
 
@@ -127,13 +138,51 @@ var _ = Describe("utils test", func() {
 			ml := client.MatchingLabels{"foo": "bar"}
 			tree, err := ReadObjectTree[*appsv1.StatefulSet](context.Background(), k8sMock, req, ml, &corev1.PersistentVolumeClaimList{})
 			Expect(err).Should(BeNil())
-			Expect(tree.GetSecondaryObjects()).Should(HaveLen(2))
-			for _, pvc := range []*corev1.PersistentVolumeClaim{clusterOwnedPVC, componentOwnedPVC} {
+			Expect(tree.GetSecondaryObjects()).Should(HaveLen(len(pvcs)))
+			for _, pvc := range pvcs {
 				obj, err := tree.Get(pvc)
 				Expect(err).Should(BeNil())
 				Expect(obj).Should(Equal(pvc))
 			}
-			obj, err := tree.Get(otherOwnedPVC)
+		})
+
+		It("still skips non-PVC objects with foreign ownerReferences", func() {
+			controller, k8sMock := testutil.SetupK8sMock()
+			defer controller.Finish()
+
+			root := builder.NewStatefulSetBuilder(namespace, name).GetObject()
+			ownedPod := builder.NewPodBuilder(namespace, name+"-0").GetObject()
+			Expect(controllerutil.SetControllerReference(root, ownedPod, model.GetScheme())).Should(Succeed())
+			foreignPod := builder.NewPodBuilder(namespace, name+"-1").GetObject()
+			foreignPod.OwnerReferences = []metav1.OwnerReference{{
+				APIVersion: "app.sealos.io/v1",
+				Kind:       "Instance",
+				Name:       "instance",
+			}}
+
+			k8sMock.EXPECT().
+				Get(gomock.Any(), gomock.Any(), &appsv1.StatefulSet{}, gomock.Any()).
+				DoAndReturn(func(_ context.Context, objKey client.ObjectKey, obj *appsv1.StatefulSet, _ ...client.GetOption) error {
+					*obj = *root
+					return nil
+				}).Times(1)
+			k8sMock.EXPECT().
+				List(gomock.Any(), &corev1.PodList{}, gomock.Any()).
+				DoAndReturn(func(_ context.Context, list *corev1.PodList, _ ...client.ListOption) error {
+					Expect(list).ShouldNot(BeNil())
+					list.Items = []corev1.Pod{*ownedPod, *foreignPod}
+					return nil
+				}).Times(1)
+
+			req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(root)}
+			ml := client.MatchingLabels{"foo": "bar"}
+			tree, err := ReadObjectTree[*appsv1.StatefulSet](context.Background(), k8sMock, req, ml, &corev1.PodList{})
+			Expect(err).Should(BeNil())
+			Expect(tree.GetSecondaryObjects()).Should(HaveLen(1))
+			obj, err := tree.Get(ownedPod)
+			Expect(err).Should(BeNil())
+			Expect(obj).Should(Equal(ownedPod))
+			obj, err = tree.Get(foreignPod)
 			Expect(err).Should(BeNil())
 			Expect(obj).Should(BeNil())
 		})
